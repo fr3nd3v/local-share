@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 
@@ -17,7 +17,7 @@ const menu = (page: Page, text: string) =>
 const deviceNav = (page: Page) =>
   page.locator('.sidebar').getByRole('link', { name: 'Устройства', exact: true });
 async function enter(page: Page, origin: string, name: string, newPin = pin, setup = false) {
-  await page.goto(origin);
+  expect((await page.goto(origin))?.status()).toBe(200);
   await page.getByLabel('Имя устройства').fill(name);
   await page.getByLabel('PIN-код').fill(newPin);
   await page.getByRole('button', { name: setup ? 'Настроить' : 'Войти', exact: true }).click();
@@ -42,31 +42,44 @@ async function localContext(context: BrowserContext, origin: string) {
 }
 
 let child: ChildProcess | undefined, root: string, origin: string, port: number;
+let advertisedUrls: string[];
 async function stop() {
   if (!child || child.exitCode !== null) return;
   const exit = once(child, 'exit');
   child.kill();
   await exit;
 }
-async function start() {
+async function start(lanStartup = false) {
   let errors = '';
-  child = spawn(process.execPath, ['dist/apps/server/src/index.js'], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      HOST: '127.0.0.1',
-      DATA_DIR: root,
-      LOG_LEVEL: 'silent',
-      TLS_ENABLED: 'false',
-      PUBLIC_URL: '',
-      MIN_FREE_SPACE_MB: '0',
-    },
+  let output = '';
+  advertisedUrls = [];
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PORT: String(port),
+    HOST: '127.0.0.1',
+    DATA_DIR: root,
+    LOG_LEVEL: 'silent',
+    TLS_ENABLED: 'false',
+    PUBLIC_URL: '',
+    MIN_FREE_SPACE_MB: '0',
+  };
+  if (lanStartup) {
+    delete env.HOST;
+    delete env.ALLOW_INSECURE_LAN;
+  }
+  const args = ['dist/apps/server/src/index.js', ...(lanStartup ? ['--lan'] : [])];
+  child = spawn(process.execPath, args, {
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stderr?.on('data', (data) => {
     errors += data;
   });
-  child.stdout?.resume();
+  child.stdout?.on('data', (data) => {
+    output += data;
+    const addresses = output.match(/Other devices on your network\r?\n((?: {2}http[^\n]+\n)+)/)?.[1];
+    if (addresses) advertisedUrls = addresses.trim().split(/\s+/);
+  });
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) break;
     try {
@@ -95,6 +108,50 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await stop();
   await rm(root, { recursive: true, force: true });
+});
+
+test('Windows launcher advertises reachable addresses for a phone and another computer', async ({
+  browser,
+}) => {
+  const interfaces = Object.values(networkInterfaces()).flatMap((addresses) => addresses ?? []);
+  test.skip(
+    !interfaces.some(
+      (entry) => !entry.internal && entry.family === 'IPv4' && !entry.address.startsWith('169.254.'),
+    ),
+    'Needs a LAN IPv4 interface',
+  );
+  await stop();
+  await start(true);
+  await expect.poll(() => advertisedUrls.length).toBeGreaterThan(0);
+  const remote = advertisedUrls[0];
+  expect(new URL(remote).port).toBe(String(port));
+  expect(remote).not.toContain('127.0.0.1');
+  for (const address of advertisedUrls) {
+    expect(await (await fetch(address + '/api/v1/health')).json()).toEqual({ status: 'ok' });
+  }
+
+  const server = await browser.newContext();
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const laptop = await browser.newContext();
+  await localContext(server, origin);
+  await localContext(phone, remote);
+  await localContext(laptop, remote);
+  const ownerPage = await server.newPage();
+  const phonePage = await phone.newPage();
+  const laptopPage = await laptop.newPage();
+  await enter(ownerPage, origin, 'Server', pin, true);
+  await ownerPage.getByRole('button', { name: 'Подключить устройство', exact: true }).click();
+  await expect(ownerPage.getByRole('dialog').getByRole('combobox')).toHaveValue(remote);
+  await ownerPage.keyboard.press('Escape');
+  await enter(phonePage, remote, 'Phone');
+  await enter(laptopPage, remote, 'Laptop');
+  await send(laptopPage, 'Сообщение из локальной сети');
+  await expect(item(phonePage, 'Сообщение из локальной сети')).toBeVisible();
+  await Promise.all([server.close(), phone.close(), laptop.close()]);
 });
 
 test('two devices sync text, updates, pin, favorites, tags, search, conflicts, reconnect and revocation', async ({

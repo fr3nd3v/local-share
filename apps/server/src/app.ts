@@ -25,7 +25,7 @@ import {
   type Session,
   type Transfer,
 } from '../../../packages/shared/src/contracts.js';
-import { lan, loopback, type Config } from './config.js';
+import { loopback, networkInfo, type Config } from './config.js';
 import { now, Store } from './db.js';
 import {
   ApiError,
@@ -620,16 +620,7 @@ export function createApp(config: Config, options: { bootstrap?: string; fronten
     return store.getSettings();
   });
   app.get(prefix + '/storage/stats', () => files.stats());
-  app.get(prefix + '/network/info', () => {
-    const lanBound = !loopback(config.HOST) && config.HOST !== 'localhost';
-    const ips = lan(),
-      scheme = config.tls ? 'https' : 'http';
-    const urls = (lanBound ? ips : []).map((ip) => `${scheme}://${ip}:${port()}`);
-    if (config.publicUrl) urls.unshift(config.publicUrl.origin);
-    if (!urls.length || (loopback(config.HOST) && !config.publicUrl))
-      urls.unshift(`${scheme}://localhost:${port()}`);
-    return { ips, urls: [...new Set(urls)], secure: config.secure, port: port(), lanBound };
-  });
+  app.get(prefix + '/network/info', () => networkInfo(config, port()));
   app.get(prefix + '/diagnostics', () => ({
     version: '1.0.0',
     runtime: process.version,

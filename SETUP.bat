@@ -22,7 +22,7 @@ echo Building LocalShare...
 call npm.cmd exec --yes --package="%PNPM_PACKAGE%" -- pnpm run build
 if errorlevel 1 goto :failed
 
-echo Setup complete. Run START.bat to launch LocalShare.
+echo Setup complete. Run START.bat to see the addresses for this computer and other devices.
 popd
 exit /b 0
 

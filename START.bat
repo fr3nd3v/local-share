@@ -11,9 +11,9 @@ if not exist "node_modules\fastify\package.json" goto :need_setup
 if not exist "dist\apps\server\src\index.js" goto :need_setup
 if not exist "dist\web\index.html" goto :need_setup
 
-echo Starting LocalShare. The default local address is http://127.0.0.1:8443
+echo Starting LocalShare...
 echo Press Ctrl+C to stop the server.
-node --enable-source-maps "dist/apps/server/src/index.js"
+node --enable-source-maps "dist/apps/server/src/index.js" --lan
 set "START_STATUS=%ERRORLEVEL%"
 popd
 if "%START_STATUS%"=="0" exit /b 0

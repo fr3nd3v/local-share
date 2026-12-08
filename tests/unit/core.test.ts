@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { loadConfig, loopback } from '../../apps/server/src/config.js';
+import { loadConfig, loopback, networkInfo } from '../../apps/server/src/config.js';
 import { backupPath } from '../../apps/server/src/backup.js';
 import {
   attachmentKind,
@@ -78,6 +78,39 @@ describe('credentials and origins', () => {
     expect(trustedOrigin(config, '192.0.2.255:8443', 8443)).toBeUndefined();
     expect(trustedOrigin(config, 'other.example.test', 8443)).toBeUndefined();
     expect(loopback('::ffff:127.0.0.1')).toBe(true);
+  });
+});
+describe('launcher addresses', () => {
+  const interfaces = ['192.168.1.25', '10.0.0.3'];
+
+  it('advertises the local and LAN addresses on the assigned port for START.bat', () => {
+    const config = loadConfig({}, { lanStartup: true });
+    expect(config).toMatchObject({ HOST: '0.0.0.0', ALLOW_INSECURE_LAN: true });
+    expect(networkInfo(config, 12345, interfaces)).toMatchObject({
+      localUrls: ['http://127.0.0.1:12345'],
+      deviceUrls: ['http://192.168.1.25:12345', 'http://10.0.0.3:12345'],
+      lanBound: true,
+    });
+    expect(networkInfo(loadConfig({}), 12345, interfaces).deviceUrls).toEqual([]);
+  });
+
+  it('honors loopback, explicit HTTP disablement and an interface-specific bind', () => {
+    expect(loadConfig({ HOST: '127.0.0.1' }, { lanStartup: true }).HOST).toBe('127.0.0.1');
+    expect(loadConfig({ ALLOW_INSECURE_LAN: 'false' }, { lanStartup: true })).toMatchObject({
+      HOST: '127.0.0.1',
+      ALLOW_INSECURE_LAN: false,
+    });
+    const bound = loadConfig({ HOST: '192.168.1.25' }, { lanStartup: true });
+    expect(networkInfo(bound, 8443, interfaces).deviceUrls).toEqual(['http://192.168.1.25:8443']);
+  });
+
+  it('advertises the configured HTTPS proxy origin without unusable direct HTTP URLs', () => {
+    const config = loadConfig({ PUBLIC_URL: 'https://share.example.test' }, { lanStartup: true });
+    expect(config).toMatchObject({ HOST: '127.0.0.1', ALLOW_INSECURE_LAN: false, secure: true });
+    expect(networkInfo(config, 8443, interfaces)).toMatchObject({
+      localUrls: [],
+      deviceUrls: ['https://share.example.test'],
+    });
   });
 });
 describe('storage boundaries', () => {

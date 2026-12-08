@@ -24,6 +24,10 @@ const schema = z.object({
   LOG_LEVEL: z.enum(['silent', 'trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 });
 export const loopback = (ip: string) => ip === '::1' || /^127\./.test(ip) || /^::ffff:127\./.test(ip);
+function localHost(host: string) {
+  const address = host.replace(/^\[|\]$/g, '');
+  return address === 'localhost' || (isIP(address) !== 0 && loopback(address));
+}
 export const lan = () => [
   ...new Set(
     Object.values(networkInterfaces())
@@ -32,8 +36,15 @@ export const lan = () => [
       .map((v) => v.address),
   ),
 ];
-export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
-  const values = schema.parse(env);
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, { lanStartup = false } = {}) {
+  const https = env.TLS_ENABLED === 'true' || /^https:\/\//i.test(env.PUBLIC_URL?.trim() ?? '');
+  const allowInsecureLan = env.ALLOW_INSECURE_LAN ?? (lanStartup && !https ? 'true' : undefined);
+  const bindLan = lanStartup && (env.TLS_ENABLED === 'true' || allowInsecureLan === 'true');
+  const values = schema.parse({
+    ...env,
+    HOST: env.HOST ?? (bindLan ? '0.0.0.0' : undefined),
+    ALLOW_INSECURE_LAN: allowInsecureLan,
+  });
   if (!isIP(values.HOST) && values.HOST !== 'localhost')
     throw new Error('HOST must be an IP address or localhost');
   if (
@@ -78,6 +89,40 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 export type Config = ReturnType<typeof loadConfig>;
+
+export function networkInfo(config: Config, port: number, ips = lan()) {
+  const host = config.HOST;
+  const lanBound = !localHost(host);
+  const wildcard = host === '0.0.0.0' || host === '::';
+  const localAddress = wildcard ? (host === '::' ? '::1' : '127.0.0.1') : host;
+  const direct = (address: string) => {
+    const authority = address.includes(':') ? `[${address}]` : address;
+    return `${config.tls ? 'https' : 'http'}://${authority}:${port}`;
+  };
+  const localUrls = new Set<string>();
+  const deviceUrls = new Set<string>();
+  if (config.publicUrl) {
+    const urls = localHost(config.publicUrl.hostname) ? localUrls : deviceUrls;
+    urls.add(config.publicUrl.origin);
+  }
+  // When HTTPS terminates at a proxy, direct HTTP cannot use the Secure session cookie.
+  if (!config.secure || config.tls) {
+    if (wildcard || !lanBound) localUrls.add(direct(localAddress));
+    if (lanBound) {
+      for (const address of wildcard ? ips : [host]) deviceUrls.add(direct(address));
+    }
+  }
+  return {
+    ips,
+    urls: [...deviceUrls, ...localUrls],
+    localUrls: [...localUrls],
+    deviceUrls: [...deviceUrls],
+    secure: config.secure,
+    port,
+    lanBound,
+  };
+}
+
 export function loadEnv() {
   if (existsSync('.env')) process.loadEnvFile('.env');
 }
