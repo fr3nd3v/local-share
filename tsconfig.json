@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "jsx": "react-jsx",
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowImportingTsExtensions": false,
+    "types": ["node", "vite/client"],
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["apps", "packages", "tests", "*.ts"]
+}

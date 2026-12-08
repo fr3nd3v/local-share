@@ -1,0 +1,28 @@
+services:
+  localshare:
+    build: .
+    ports:
+      - '${BIND_ADDRESS:-0.0.0.0}:${EXPOSE_PORT:-8443}:8443'
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8443
+      DATA_DIR: /data
+      PUBLIC_URL: '${PUBLIC_URL:-}'
+      TLS_ENABLED: '${TLS_ENABLED:-true}'
+      TLS_CERT_PATH: /tls/server.pem
+      TLS_KEY_PATH: /tls/server-key.pem
+      TLS_CA_PATH: /tls/ca.pem
+      TLS_HEALTH_HOST: '${TLS_HEALTH_HOST:-localhost}'
+      ALLOW_INSECURE_LAN: '${ALLOW_INSECURE_LAN:-false}'
+      MIN_FREE_SPACE_MB: '${MIN_FREE_SPACE_MB:-512}'
+      MAX_UPLOAD_SIZE_MB: '${MAX_UPLOAD_SIZE_MB:-10240}'
+      MAX_PARALLEL_UPLOADS: '${MAX_PARALLEL_UPLOADS:-3}'
+      SESSION_TTL_DAYS: '${SESSION_TTL_DAYS:-30}'
+      LOG_LEVEL: '${LOG_LEVEL:-info}'
+    volumes:
+      - localshare-data:/data
+      - '${LOCALSHARE_CERT_DIR:-./data/certificates}:/tls:ro'
+    init: true
+    stop_grace_period: 30s
+volumes:
+  localshare-data:

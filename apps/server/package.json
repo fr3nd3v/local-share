@@ -1,0 +1,5 @@
+{
+  "name": "@localshare/server",
+  "private": true,
+  "type": "module"
+}
